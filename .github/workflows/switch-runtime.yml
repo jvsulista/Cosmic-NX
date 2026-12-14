@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'cmake/switch-devkitA64.cmake'
+      - 'tools/verify_tls_abi.py'
       - '.github/workflows/switch-runtime.yml'
 permissions:
   contents: read
@@ -19,6 +21,8 @@ jobs:
           apt-get install -y git cmake ninja-build python3 ca-certificates
           /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ --version
           test -f /opt/devkitpro/libnx/lib/libdeko3d.a || dkp-pacman -S --needed --noconfirm deko3d
+      - name: Verify compiler TLS ABI
+        run: python3 tools/verify_tls_abi.py --devkitpro /opt/devkitpro
       - name: Checkout pinned SDK
         run: |
           git clone --no-checkout https://github.com/nx-mod/rexglue-sdk-nx.git sdk

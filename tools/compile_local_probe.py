@@ -24,7 +24,7 @@ def main():
     if not all(f.is_file() for f in units): p.error("Missing generated source")
     o.mkdir(parents=True,exist_ok=True)
     includes=[s/"include",s/"switch_compat",d/"libnx/include",s/"thirdparty/simde",s/"thirdparty/fmt/include",s/"thirdparty/spdlog/include",s/"thirdparty/xxHash",s/"thirdparty/utfcpp/source",s/"thirdparty/tomlplusplus/include"]
-    cmd=[str(cc),"-std=gnu++23","-march=armv8-a","-mtune=cortex-a57","-fPIE","-D__SWITCH__","-D_GNU_SOURCE","-DSPDLOG_NO_TZ_OFFSET","-include","cstdarg","-O1","-g0"]+["-I"+str(x) for x in includes]
+    cmd=[str(cc),"-std=gnu++23","-march=armv8-a","-mtune=cortex-a57","-mtp=soft","-fPIE","-D__SWITCH__","-D_GNU_SOURCE","-DSPDLOG_NO_TZ_OFFSET","-include","cstdarg","-O1","-g0"]+["-I"+str(x) for x in includes]
     def compile_unit(f):
         dst=o/(f.stem+".o")
         tmp=o/(f.stem+".tmp")
