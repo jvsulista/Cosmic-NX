@@ -1,0 +1,5 @@
+# Conservative diagnostics; do not claim performance until hardware testing.
+log_level = "warn"
+log_file = "sdmc:/switch/Cosmic-NX/logs/cosmic_boot.log"
+log_async = false
+log_flush_interval = 1

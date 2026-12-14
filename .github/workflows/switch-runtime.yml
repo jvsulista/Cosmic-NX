@@ -1,0 +1,79 @@
+name: Switch ARM64 runtime
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/switch-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: |
+          apt-get update
+          apt-get install -y git cmake ninja-build python3 ca-certificates
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ --version
+          test -f /opt/devkitpro/libnx/lib/libdeko3d.a || dkp-pacman -S --needed --noconfirm deko3d
+      - name: Checkout pinned SDK
+        run: |
+          git clone --no-checkout https://github.com/nx-mod/rexglue-sdk-nx.git sdk
+          git -C sdk checkout 678f3ff20ef4229b2653410da7e8328973b2f081
+          git -C sdk submodule update --init --recursive
+          git -C sdk rev-parse HEAD > sdk-revision.txt
+          find sdk -iname '*switch*devkit*a64*.cmake'
+      - name: Verify ARM64 compiler
+        run: |
+          printf '#include <switch.h>\n#include <expected>\nint probe(){std::expected<int,int> x=42;return *x;}\n' > /tmp/cosmic-arm64.cpp
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ -std=c++23 -march=armv8-a -D__SWITCH__ -I/opt/devkitpro/libnx/include -c /tmp/cosmic-arm64.cpp -o /tmp/cosmic-arm64.o
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h /tmp/cosmic-arm64.o
+      - name: Export local cross-compiler and source SDK (public dependencies only)
+        run: |
+          tar -czf devkita64-local.tar.gz -C /opt/devkitpro devkitA64 libnx tools
+          tar --exclude=.git -czf rexglue-nx-source.tar.gz sdk sdk-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-local-toolchain
+          path: devkita64-local.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinned-switch-sdk-source
+          path: rexglue-nx-source.tar.gz
+          retention-days: 7
+      - name: Configure Switch runtime
+        run: |
+          python3 sdk/tools/switch_setup.py
+          mkdir -p runtime-consumer
+          printf '%s\n' 'cmake_minimum_required(VERSION 3.25)' 'project(cosmic_runtime LANGUAGES C CXX)' 'add_subdirectory("../sdk" rexglue-sdk)' > runtime-consumer/CMakeLists.txt
+          export DEVKITPRO=/opt/devkitpro
+          cmake -S runtime-consumer -B build-nx -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/switch-devkitA64.cmake" -DCMAKE_BUILD_TYPE=Release -DREXGLUE_PLATFORM_SWITCH=ON -DREXGLUE_SWITCH_DEKO3D=ON -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF
+      # Switch newlib lacks tm_gmtoff: project toolchain disables spdlog TZ formatting.
+      - name: Compile ARM64 runtime
+        run: |
+          cmake --build build-nx --target rexruntime --parallel 3
+          find sdk/out -name librexruntime.a -print
+      - name: Archive runtime
+        run: |
+          runtime="$(find sdk/out -name librexruntime.a -print -quit)"
+          test -n "$runtime"
+          libdir="$(dirname "$runtime")"
+          for lib in rexruntime aes128 mspack o1heap libavcodec libavutil spdlog fmt xxhash; do
+            test -s "$libdir/lib$lib.a" || { echo "Missing archive: lib$lib.a"; exit 1; }
+          done
+          tar -czf switch-runtime.tar.gz "$runtime" sdk-revision.txt
+          tar -czf switch-link-libraries.tar.gz "$libdir" sdk-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-runtime-arm64
+          path: switch-runtime.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-link-libraries
+          path: switch-link-libraries.tar.gz
+          retention-days: 7

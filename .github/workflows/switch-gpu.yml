@@ -1,0 +1,75 @@
+name: Switch deko3d renderer
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/switch-gpu.yml'
+      - 'src/gpu/**'
+      - 'cmake/cosmic_gpu.cmake'
+permissions:
+  contents: read
+jobs:
+  gpu:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools and GPU headers
+        run: |
+          apt-get update
+          apt-get install -y git cmake ninja-build python3 ca-certificates
+          test -f /opt/devkitpro/libnx/lib/libdeko3d.a || dkp-pacman -S --needed --noconfirm deko3d
+      - name: Checkout pinned public SDK
+        run: |
+          git clone --no-checkout https://github.com/nx-mod/rexglue-sdk-nx.git sdk
+          git -C sdk checkout 678f3ff20ef4229b2653410da7e8328973b2f081
+          git -C sdk submodule update --init --recursive
+          python3 sdk/tools/switch_setup.py
+          git -C sdk rev-parse HEAD > sdk-revision.txt
+      - name: Checkout pinned Xenos GLSL translator
+        run: |
+          git clone --no-checkout --filter=blob:none https://github.com/nx-mod/xbox360-nx.git xenos-translator
+          git -C xenos-translator sparse-checkout set halo3/src shaders
+          git -C xenos-translator checkout f1384c619be7680feb55038a692469171b63d69c
+          git -C xenos-translator rev-parse HEAD > translator-revision.txt
+      - name: Configure actual renderer and adapter
+        run: |
+          mkdir -p gpu-consumer
+          cat > gpu-consumer/CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.25)
+          project(cosmic_gpu LANGUAGES C CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../sdk" CACHE PATH "")
+          add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+          add_library(cosmic_gpu STATIC)
+          include(../cmake/cosmic_gpu.cmake)
+          cosmic_add_gpu(cosmic_gpu "${CMAKE_CURRENT_SOURCE_DIR}/../src/gpu")
+          CMAKE
+          export DEVKITPRO=/opt/devkitpro
+          cmake -S gpu-consumer -B build-gpu -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/switch-devkitA64.cmake" -DCMAKE_BUILD_TYPE=Release -DCOSMIC_XENOS_DIR="$PWD/xenos-translator" -DREXGLUE_PLATFORM_SWITCH=ON -DREXGLUE_SWITCH_DEKO3D=ON -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF
+      - name: Build ARM64 GPU code
+        run: |
+          cmake --build build-gpu --target cosmic_gpu --parallel 3
+          find build-gpu sdk/out -name '*.a' -print
+      - name: Archive public GPU dependencies
+        run: |
+          find build-gpu sdk/out -type f -name '*.a' -print0 | tar --null -T - -czf cosmic-gpu-libraries.tar.gz
+          tar --exclude=.git -czf deko3d-sources.tar.gz sdk/thirdparty/uam sdk/thirdparty/SPIRV-Cross sdk-revision.txt
+          tar --exclude=.git -czf cosmic-translator-source.tar.gz xenos-translator translator-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cosmic-translator-source
+          path: cosmic-translator-source.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cosmic-gpu-libraries
+          path: cosmic-gpu-libraries.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deko3d-sources
+          path: deko3d-sources.tar.gz
+          retention-days: 7
