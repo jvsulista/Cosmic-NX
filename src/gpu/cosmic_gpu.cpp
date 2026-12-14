@@ -25,6 +25,10 @@ REXCVAR_DEFINE_INT32(cosmic_capture_frame, 0, "Cosmic",
                     "Request an intermediate-surface dump after this many swaps (0 = disabled)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(cosmic_boot_gpu_trace, false, "Cosmic",
+                   "Trace only the first eight draw/copy/swap operations without thread sampling")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace cosmic {
 namespace g = rex::graphics;
 namespace x = rex::x360;
@@ -80,10 +84,20 @@ class Processor final : public g::CommandProcessor {
     // Conservative generation counts: recompute rather than reuse stale state.
     draw.generacion_constantes_vs = draw.generacion_constantes_ps =
         draw.generacion_fetch = draw.generacion_encuadre = ++draw_generation_;
-    return renderer_->Dibujar(draw);
+    const bool trace = REXCVAR_GET(cosmic_boot_gpu_trace) && traced_draws_ < 8;
+    const auto sequence = trace ? ++traced_draws_ : 0;
+    if (trace) REXLOG_WARN("Cosmic boot GPU: draw {} enter", sequence);
+    const bool ok = renderer_->Dibujar(draw);
+    if (trace) REXLOG_WARN("Cosmic boot GPU: draw {} return={}", sequence, ok);
+    return ok;
   }
   bool IssueCopy() override {
-    return renderer_ && renderer_->Copiar(x::LeerRegistrosCopia(register_file_->values));
+    const bool trace = REXCVAR_GET(cosmic_boot_gpu_trace) && traced_copies_ < 8;
+    const auto sequence = trace ? ++traced_copies_ : 0;
+    if (trace) REXLOG_WARN("Cosmic boot GPU: copy {} enter", sequence);
+    const bool ok = renderer_ && renderer_->Copiar(x::LeerRegistrosCopia(register_file_->values));
+    if (trace) REXLOG_WARN("Cosmic boot GPU: copy {} return={}", sequence, ok);
+    return ok;
   }
  public:
   void IssueSwap(uint32_t, uint32_t width, uint32_t height) override {
@@ -100,7 +114,11 @@ class Processor final : public g::CommandProcessor {
           REXLOG_ERROR("Cosmic GPU: capture directory creation failed: {}", ec.message());
         }
       }
-      if (!renderer_->Presentar(graphics_system_->presenter(), x::LeerTexturaSwap(register_file_->values), width, height)) {
+      const bool trace = REXCVAR_GET(cosmic_boot_gpu_trace) && swap_count_ <= 8;
+      if (trace) REXLOG_WARN("Cosmic boot GPU: swap {} enter", swap_count_);
+      const bool presented = renderer_->Presentar(graphics_system_->presenter(), x::LeerTexturaSwap(register_file_->values), width, height);
+      if (trace) REXLOG_WARN("Cosmic boot GPU: swap {} return={}", swap_count_, presented);
+      if (!presented) {
         if (!reported_swap_) { REXLOG_WARN("Cosmic GPU: no resolved swap texture yet"); reported_swap_=true; }
       }
     }
@@ -134,6 +152,7 @@ class Processor final : public g::CommandProcessor {
   std::unique_ptr<x::RenderDk> renderer_;
   std::map<std::vector<uint32_t>, std::unique_ptr<g::Shader>> shaders_;
   uint64_t vs_generation_=0, draw_generation_=0, swap_count_=0;
+  uint32_t traced_draws_=0, traced_copies_=0;
   bool reported_shader_=false, reported_swap_=false;
 };
 class Graphics final : public g::GraphicsSystem {

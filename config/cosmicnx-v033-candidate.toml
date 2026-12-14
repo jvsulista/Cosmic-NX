@@ -1,0 +1,12 @@
+# Candidate low-memory profile for the next rebuilt test NRO; do not re-enable perfil_pilas.flag.
+log_level = "info"
+log_file = "sdmc:/switch/Cosmic-NX/logs/cosmic_boot.log"
+log_async = false
+log_flush_interval = 1
+input_xbox_layout = true
+nfsmw_dk_perfil_gpu_s = 0
+cosmic_capture_frame = 0
+nfsmw_dk_subida_mb = 8
+nfsmw_dk_geometria_mb = 0
+nfsmw_nativo_texturas_mb_max = 128
+cosmic_boot_gpu_trace = true
