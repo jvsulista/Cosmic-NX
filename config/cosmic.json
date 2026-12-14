@@ -1,0 +1,24 @@
+{
+  "project": "Cosmic-NX",
+  "version": "0.10.0",
+  "game": "Ben 10 Ultimate Alien: Cosmic Destruction",
+  "xex": {
+    "size": 7708672,
+    "sha256": "4e8c3b121081ce26fd3ec61f28e935951a755d7015ae42e23a2c7899b730dd89",
+    "title_id": "445007F7",
+    "media_id": "78E3E986",
+    "version": "00000002",
+    "base_version": "00000002",
+    "image_base": "82000000",
+    "entry_point": "82472178",
+    "import_records": 369
+  },
+  "dependencies": {
+    "rexglue-sdk-nx": "678f3ff20ef4229b2653410da7e8328973b2f081",
+    "xbox360-nx": "f1384c619be7680feb55038a692469171b63d69c"
+  },
+  "file_count": 1350,
+  "directory_count": 53,
+  "game_bytes": 5427447662,
+  "function_hints": []
+}

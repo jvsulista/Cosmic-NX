@@ -1,0 +1,71 @@
+name: ReXGlue NX host compiler
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/host-sdk.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 ninja-build cmake ccache pkg-config libvulkan-dev libx11-dev libxcb1-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libudev-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libdrm-dev zlib1g-dev libssl-dev g++-14 libxss-dev libxtst-dev libxfixes-dev libxrender-dev libxext-dev libxxf86vm-dev libdecor-0-dev libpipewire-0.3-dev libjack-jackd2-dev libsndio-dev libibus-1.0-dev libusb-1.0-0-dev
+      - name: Checkout Switch SDK
+        run: |
+          git clone --no-checkout https://github.com/nx-mod/rexglue-sdk-nx.git sdk
+          git -C sdk checkout --detach 678f3ff20ef4229b2653410da7e8328973b2f081
+          git -C sdk submodule update --init --recursive
+          git -C sdk rev-parse HEAD | tee sdk-revision.txt
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: rexglue-host-clang19-v2-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            rexglue-host-clang19-v2-${{ runner.os }}-
+      - name: Validate C++23 and SIMD before building
+        run: |
+          cat > /tmp/rexglue-toolchain.cpp <<'CPP'
+          #include <expected>
+          #include <tmmintrin.h>
+          static_assert(__cpp_concepts >= 202002L);
+          int main() {
+            std::expected<int, int> result = 0;
+            auto v = _mm_shuffle_epi8(_mm_set1_epi8(0), _mm_setzero_si128());
+            return result.value() + _mm_cvtsi128_si32(v);
+          }
+          CPP
+          clang++-19 -std=c++23 -march=x86-64-v2 /tmp/rexglue-toolchain.cpp -o /tmp/rexglue-toolchain
+          /tmp/rexglue-toolchain
+      - name: Configure host compiler
+        run: |
+          cmake -S sdk -B build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_C_FLAGS=-march=x86-64-v2 -DCMAKE_CXX_FLAGS=-march=x86-64-v2 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF -DCMAKE_INSTALL_PREFIX="$PWD/install"
+      - name: Compile
+        run: |
+          ccache --max-size=2G
+          cmake --build build --parallel 2
+          ccache --show-stats
+      - name: Save compiler cache even after a failed build
+        if: ${{ always() && !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: rexglue-host-clang19-v2-${{ runner.os }}-${{ github.sha }}
+      - name: Install and check CLI
+        run: |
+          cmake --install build
+          install/bin/rexglue --help
+          install/bin/rexglue init --help
+          install/bin/rexglue codegen --help
+      - name: Archive SDK (no game files)
+        run: tar -czf rexglue-nx-linux.tar.gz install sdk-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rexglue-nx-linux
+          path: rexglue-nx-linux.tar.gz
+          retention-days: 7
