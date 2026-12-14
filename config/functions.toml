@@ -1,2 +1,6 @@
-# No Cosmic-specific additional entry hints validated yet.
-# Never copy Vilgax addresses.
+# Direct branch targets reported by pinned ReXGlue static validation for SHA-256 4e8c3b121081ce26fd3ec61f28e935951a755d7015ae42e23a2c7899b730dd89.
+# Confirmed generated and registered; runtime semantics not yet tested.
+[functions."0x824239F4"]
+[functions."0x82407E3C"]
+[functions."0x824238DC"]
+[functions."0x8222E8E0"]

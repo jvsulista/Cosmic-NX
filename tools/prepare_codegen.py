@@ -23,7 +23,13 @@ def main():
     run(["init","--project-name","CosmicNX","--xex-path",str(xex),"--game-root",str(game),"--project-root",str(project)],"init.log")
     manifests=list(project.glob("*_manifest.toml"))
     if len(manifests)!=1: p.error("Expected one manifest")
-    run(["codegen",str(manifests[0])],"codegen.log")
+    hints=pathlib.Path(__file__).resolve().parents[1]/"config/functions.toml"
+    shutil.copyfile(hints,project/"functions.toml")
+    manifest=manifests[0]
+    content=manifest.read_text(encoding="utf-8")
+    if content.count("includes = []")!=1: p.error("Unexpected manifest layout")
+    manifest.write_text(content.replace("includes = []",'includes = ["functions.toml"]'),encoding="utf-8")
+    run(["codegen",str(manifest)],"codegen.log")
     files=list((project/"generated").rglob("*.cpp"))
     if not files: p.error("No generated C++")
     print(f"Generated {len(files)} C++ files; not a playable build")
