@@ -17,3 +17,6 @@ cache/
 saves/
 capturas/
 inventory.json
+
+*.checkpoint.zip
+private-checkpoints/
