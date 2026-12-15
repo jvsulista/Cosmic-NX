@@ -8,6 +8,8 @@ on:
       - 'patches/gpu-fence-guard.patch'
       - 'patches/guest-wait-guard.patch'
       - 'patches/v042-gpu-trace.patch'
+      - 'patches/v043-immediate-shader-ring.patch'
+      - 'tools/test_immediate_shader_ring.py'
       - '.github/workflows/switch-runtime.yml'
 permissions:
   contents: read
@@ -21,7 +23,7 @@ jobs:
       - name: Install host tools
         run: |
           apt-get update
-          apt-get install -y git cmake ninja-build python3 ca-certificates
+          apt-get install -y git cmake ninja-build python3 ca-certificates g++
           /opt/devkitpro/devkitA64/bin/aarch64-none-elf-g++ --version
           test -f /opt/devkitpro/libnx/lib/libdeko3d.a || dkp-pacman -S --needed --noconfirm deko3d
       - name: Verify compiler TLS ABI
@@ -35,8 +37,12 @@ jobs:
           git -C sdk apply "$PWD/patches/gpu-fence-guard.patch" "$PWD/patches/guest-wait-guard.patch"
           git -C sdk apply --check "$PWD/patches/v042-gpu-trace.patch"
           git -C sdk apply "$PWD/patches/v042-gpu-trace.patch"
+          git -C sdk apply --check "$PWD/patches/v043-immediate-shader-ring.patch"
+          git -C sdk apply "$PWD/patches/v043-immediate-shader-ring.patch"
           git -C sdk rev-parse HEAD > sdk-revision.txt
           find sdk -iname '*switch*devkit*a64*.cmake'
+      - name: Test immediate shader ring packets on host
+        run: python3 tools/test_immediate_shader_ring.py --sdk sdk
       - name: Verify ARM64 compiler
         run: |
           printf '#include <switch.h>\n#include <expected>\nint probe(){std::expected<int,int> x=42;return *x;}\n' > /tmp/cosmic-arm64.cpp
