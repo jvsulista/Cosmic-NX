@@ -1,0 +1,60 @@
+--- a/src/ui/deko3d/nucleo.cpp
++++ b/src/ui/deko3d/nucleo.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <unistd.h>
+ 
+ namespace rex::deko3d {
+ namespace {
+@@ -26,6 +27,21 @@
+ // the end of the piece; when the next piece starts right there, the next command overwrites those words while the
+ // GPU still reads them as part of the previous piece. With this gap, such words land in memory nobody reuses.
+ constexpr uint32_t kHolguraComandos = 256;
++// Fail closed rather than recycling resources that may still be in use by the GPU.
++// This cannot protect against a driver call that never returns.
++constexpr int kMaxFenceWaitAttempts = 3;
++void EsperarVallaLimitada(DkFence* valla) {
++  for (int intento = 0; intento < kMaxFenceWaitAttempts; ++intento) {
++    const auto resultado = dkFenceWait(valla, 2'000'000'000ll);
++    if (resultado == DkResult_Success) return;
++    if (resultado != DkResult_Timeout) break;
++  }
++  static constexpr char mensaje[] =
++      "[cosmic] GPU fence failed or timed out; aborting without reusing in-flight resources\n";
++  (void)::write(2, mensaje, sizeof(mensaje) - 1);
++  std::abort();
++}
++
+ 
+ // deko3d's messages. Only the debug library (libdeko3dd) calls this, for every check it makes: warnings with
+ // DkResult_Success, and errors, after which it traps. The error is logged readably and ends the process here.
+@@ -298,15 +314,7 @@
+   Ranura& r = ranuras_[ranura_];
+   if (r.vallada) {
+     const uint64_t antes = AhoraNs();
+-    for (int espera = 1;; ++espera) {
+-      if (dkFenceWait(&r.valla, 2'000'000'000ll) == DkResult_Success) {
+-        break;
+-      }
+-      disp_->ComprobarCola("esperar la valla de una ranura");
+-      Registro("[dk] trabajo %llu: la GPU no ha terminado el de la ranura %u tras %d s",
+-                static_cast<unsigned long long>(trabajo), ranura_, espera * 2);
+-      VaciarRegistro();
+-    }
++    EsperarVallaLimitada(&r.valla);
+     ns_esperando_valla_ += AhoraNs() - antes;
+   }
+   for (const BloqueImagen& b : r.por_liberar) {
+@@ -418,9 +426,7 @@
+     return;
+   }
+   const uint64_t antes = AhoraNs();
+-  while (dkFenceWait(&r.valla, 2'000'000'000ll) != DkResult_Success) {
+-    disp_->ComprobarCola("esperar el trabajo de un fotograma");
+-  }
++  EsperarVallaLimitada(&r.valla);
+   ns_esperando_valla_ += AhoraNs() - antes;
+ }
+ 
