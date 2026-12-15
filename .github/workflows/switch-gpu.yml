@@ -15,6 +15,8 @@ on:
       - 'patches/v045-pm4-fail-closed.patch'
       - 'patches/v046-interrupt-progress.patch'
       - 'patches/v047-suspend-transaction.patch'
+      - 'patches/v048-worker-fairness.patch'
+      - 'tools/test_worker_fairness.py'
       - 'tools/test_suspend_transaction.py'
       - 'tools/test_pm4_fail_closed.py'
       - 'tools/test_pm4_payload_guard.py'
@@ -59,6 +61,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v046-interrupt-progress.patch"
           git -C sdk apply --check "$PWD/patches/v047-suspend-transaction.patch"
           git -C sdk apply "$PWD/patches/v047-suspend-transaction.patch"
+          git -C sdk apply --check "$PWD/patches/v048-worker-fairness.patch"
+          git -C sdk apply "$PWD/patches/v048-worker-fairness.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator

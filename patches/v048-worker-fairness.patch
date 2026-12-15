@@ -1,0 +1,57 @@
+--- a/src/system/xthread.cpp
++++ b/src/system/xthread.cpp
+@@ -335,26 +335,17 @@
+ #if REX_PLATFORM_SWITCH
+ namespace {
+ 
+-// Horizon only time-slices threads at the preemption priority, 0x3B; every
+-// other priority is cooperative, and a thread that never blocks keeps its core
+-// from every other thread of the same or lower priority. Recompiled guest code
+-// spin-waits constantly, so guest threads run at 0x3B and host service threads
+-// above it (a lower number), able to preempt the spinners: audio first, then
+-// the GPU and the kernel's own workers. This is the scheme MarathonRecomp-NX
+-// ships with. Host threads are told apart by the name their owner gives them
+-// before Create().
++// GPU and kernel workers execute guest callbacks and can depend on guest
++// threads. Run them in the same time-sliced Horizon band as guest code.
++// Audio workers keep their existing real-time priority.
+ int SwitchPriorityFor(bool guest_thread, std::string_view name) {
+   if (guest_thread) {
+     return REX_SWITCH_PRIO_GUEST;
+   }
+-  // set_name() stores the name with the handle appended ("Audio Worker (F8000014)"),
+-  // so the prefix is compared. With an exact comparison the Audio Worker and the
+-  // XMA Decoder stayed at the presentation priority (0x2C) instead of the audio one
+-  // (0x2B), as rex_perfil.log showed on the console.
+   if (name.starts_with("Audio Worker") || name.starts_with("XMA Decoder")) {
+     return REX_SWITCH_PRIO_AUDIO;
+   }
+-  return REX_SWITCH_PRIO_PRESENT;  // GPU Commands, GPU VSync, Kernel Dispatch
++  return REX_SWITCH_PRIO_GUEST;
+ }
+ 
+ }  // namespace
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -1096,5 +1096,10 @@
+         if (!REXCVAR_GET(vsync)) {
+           // User wants it fast and dangerous.
++#ifdef __SWITCH__
++          // Yield alone need not schedule a lower-priority guest producer.
++          rex::thread::Sleep(std::chrono::microseconds(100));
++#else
+           rex::thread::MaybeYield();
++#endif
+         } else {
+ #ifdef __SWITCH__
+@@ -1113,5 +1118,10 @@
+         }
+       } else {
++#ifdef __SWITCH__
++        rex::thread::Sleep(std::chrono::microseconds(100));
++        rex::thread::SyncMemory();
++#else
+         rex::thread::MaybeYield();
++#endif
+       }
+     }
