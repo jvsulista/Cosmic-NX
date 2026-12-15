@@ -5,6 +5,8 @@ on:
     paths:
       - 'cmake/switch-devkitA64.cmake'
       - 'tools/verify_tls_abi.py'
+      - 'patches/gpu-fence-guard.patch'
+      - 'patches/guest-wait-guard.patch'
       - '.github/workflows/switch-gpu.yml'
       - 'src/gpu/**'
       - 'cmake/cosmic_gpu.cmake'
@@ -29,6 +31,8 @@ jobs:
           git clone --no-checkout https://github.com/nx-mod/rexglue-sdk-nx.git sdk
           git -C sdk checkout 678f3ff20ef4229b2653410da7e8328973b2f081
           git -C sdk submodule update --init --recursive
+          git -C sdk apply --check "$PWD/patches/gpu-fence-guard.patch" "$PWD/patches/guest-wait-guard.patch"
+          git -C sdk apply "$PWD/patches/gpu-fence-guard.patch" "$PWD/patches/guest-wait-guard.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator

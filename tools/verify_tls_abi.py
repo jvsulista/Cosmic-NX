@@ -17,11 +17,25 @@ def main():
             ("g++","cpp","thread_local int v=1; int *probe(){return &v;}\n")]:
             src=d/("probe."+suffix); src.write_text(source)
             obj=d/("probe-"+suffix+".o")
-            run(compiler,"-O2","-mtp=soft","-c",src,"-o",obj)
+            run(compiler,"-O3","-fPIC","-mtp=soft","-ftls-model=local-exec","-c",src,"-o",obj)
             asm=run("objdump","-dr",obj).decode()
             if "__aarch64_read_tp" not in asm or re.search(r"\bmrs\s+x\d+,\s*tpidr_el0",asm,re.I):
                 raise SystemExit("Unexpected compiler TLS code: "+compiler)
-            print(compiler+": software thread-pointer call verified")
+            if "R_AARCH64_TLSLE_ADD_TPREL" not in asm:
+                raise SystemExit("Missing local-exec TLS relocation: "+compiler)
+            print(compiler+": software thread-pointer and local-exec offset verified")
+        # Dynamic initialization of a local TLS cache, as used by spdlog.
+        src=d/"cache.cpp"
+        src.write_text("extern unsigned long external_id();\nunsigned long cached_id(){static thread_local const unsigned long tid=external_id();return tid;}\n")
+        obj=d/"cache.o"
+        run("g++","-O3","-fPIC","-mtp=soft","-ftls-model=local-exec","-c",src,"-o",obj)
+        asm=run("objdump","-dr",obj).decode()
+        if ("R_AARCH64_TLSLE_ADD_TPREL_HI12" not in asm or
+            "R_AARCH64_TLSLE_ADD_TPREL_LO12_NC" not in asm or
+            "__aarch64_read_tp" not in asm or
+            re.search(r"\blsl\s+x\d+,\s*x0,\s*#(?:0x)?1\b",asm,re.I)):
+            raise SystemExit("Invalid dynamic TLS cache code")
+        print("PIC dynamically initialized TLS cache: correct offsets verified")
         obj=d/"readtp.o"
         obj.write_bytes(run("ar","p",root/"libnx/lib/libnx.a","readtp.o"))
         asm=run("objdump","-d",obj).decode()

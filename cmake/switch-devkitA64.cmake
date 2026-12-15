@@ -13,8 +13,10 @@ set(CMAKE_AR "${DEVKITA64}/bin/aarch64-none-elf-ar")
 set(CMAKE_RANLIB "${DEVKITA64}/bin/aarch64-none-elf-ranlib")
 set(CMAKE_STRIP "${DEVKITA64}/bin/aarch64-none-elf-strip")
 set(_nx_flags "-march=armv8-a -mtune=cortex-a57 -fPIE -D__SWITCH__ -D_GNU_SOURCE -DSPDLOG_NO_TZ_OFFSET -I${DEVKITPRO}/libnx/include")
-set(CMAKE_C_FLAGS_INIT "${_nx_flags} -mtp=soft")
-set(CMAKE_CXX_FLAGS_INIT "${_nx_flags} -mtp=soft -include cstdarg")
+# GCC 15.2 soft-TP + PIC default TLS descriptors can generate invalid addresses.
+# The NRO is a single statically linked module: use local-exec TLS explicitly.
+set(CMAKE_C_FLAGS_INIT "${_nx_flags} -mtp=soft -ftls-model=local-exec")
+set(CMAKE_CXX_FLAGS_INIT "${_nx_flags} -mtp=soft -ftls-model=local-exec -include cstdarg")
 set(CMAKE_ASM_FLAGS_INIT "${_nx_flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-specs=${DEVKITPRO}/libnx/switch.specs -L${DEVKITPRO}/libnx/lib")
 set(CMAKE_FIND_ROOT_PATH "${DEVKITA64}/aarch64-none-elf" "${DEVKITPRO}/libnx" "${DEVKITPRO}/portlibs/switch")
