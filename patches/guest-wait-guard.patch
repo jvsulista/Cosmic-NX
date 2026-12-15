@@ -1,0 +1,58 @@
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -14,6 +14,12 @@
+ #include <cmath>
+ #include <cstring>
+ #include <string_view>
++#ifdef __SWITCH__
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <unistd.h>
++#endif
+ 
+ #include <fmt/format.h>
+ 
+@@ -1050,6 +1056,11 @@
+   bool is_memory = (wait_info & 0x10) != 0;
+ 
+   bool matched = false;
++#ifdef __SWITCH__
++  // Do not let a malformed/stalled guest wait keep the command worker alive
++  // indefinitely. Abort rather than claiming that the GPU condition matched.
++  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
++#endif
+   do {
+     uint32_t value = 0;
+     if (is_memory) {
+@@ -1090,6 +1101,17 @@
+         break;
+     }
+     if (!matched) {
++#ifdef __SWITCH__
++      if (!worker_running_) return false;
++      if (std::chrono::steady_clock::now() >= deadline) {
++        char msg[256];
++        const int n = std::snprintf(msg, sizeof(msg),
++            "[cosmic] WAIT_REG_MEM timeout: info=%08x addr=%08x ref=%08x mask=%08x value=%08x wait=%08x\n",
++            wait_info, poll_reg_addr, ref, mask, value, wait);
++        if (n > 0) (void)::write(2, msg, std::min<size_t>(static_cast<size_t>(n), sizeof(msg)-1));
++        std::abort();
++      }
++#endif
+       // Wait.
+       if (wait >= 0x100) {
+         PrepareForWait();
+@@ -1097,7 +1119,12 @@
+           // User wants it fast and dangerous.
+           rex::thread::MaybeYield();
+         } else {
++#ifdef __SWITCH__
++          // Keep the diagnostic deadline reachable even for very large guest delays.
++          rex::thread::Sleep(std::chrono::milliseconds(std::min<uint32_t>(wait / 0x100, 50u)));
++#else
+           rex::thread::Sleep(std::chrono::milliseconds(wait / 0x100));
++#endif
+         }
+         rex::thread::SyncMemory();
+         ReturnFromWait();
