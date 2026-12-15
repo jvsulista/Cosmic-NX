@@ -7,6 +7,7 @@ on:
       - 'tools/verify_tls_abi.py'
       - 'patches/gpu-fence-guard.patch'
       - 'patches/guest-wait-guard.patch'
+      - 'patches/v042-gpu-trace.patch'
       - '.github/workflows/switch-runtime.yml'
 permissions:
   contents: read
@@ -32,6 +33,8 @@ jobs:
           git -C sdk submodule update --init --recursive
           git -C sdk apply --check "$PWD/patches/gpu-fence-guard.patch" "$PWD/patches/guest-wait-guard.patch"
           git -C sdk apply "$PWD/patches/gpu-fence-guard.patch" "$PWD/patches/guest-wait-guard.patch"
+          git -C sdk apply --check "$PWD/patches/v042-gpu-trace.patch"
+          git -C sdk apply "$PWD/patches/v042-gpu-trace.patch"
           git -C sdk rev-parse HEAD > sdk-revision.txt
           find sdk -iname '*switch*devkit*a64*.cmake'
       - name: Verify ARM64 compiler
