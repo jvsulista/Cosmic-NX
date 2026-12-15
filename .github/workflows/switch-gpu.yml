@@ -12,6 +12,8 @@ on:
       - 'patches/v044-gpu-task-queue.patch'
       - 'patches/v044-saltynx-optin.patch'
       - 'patches/v045-pm4-payload-guard.patch'
+      - 'patches/v045-pm4-fail-closed.patch'
+      - 'tools/test_pm4_fail_closed.py'
       - 'tools/test_pm4_payload_guard.py'
       - 'tools/test_immediate_shader_ring.py'
       - '.github/workflows/switch-gpu.yml'
@@ -48,6 +50,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v044-gpu-task-queue.patch" "$PWD/patches/v044-saltynx-optin.patch"
           git -C sdk apply --check "$PWD/patches/v045-pm4-payload-guard.patch"
           git -C sdk apply "$PWD/patches/v045-pm4-payload-guard.patch"
+          git -C sdk apply --check "$PWD/patches/v045-pm4-fail-closed.patch"
+          git -C sdk apply "$PWD/patches/v045-pm4-fail-closed.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator

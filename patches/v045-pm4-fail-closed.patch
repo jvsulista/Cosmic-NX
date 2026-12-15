@@ -1,0 +1,99 @@
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -96,6 +96,20 @@
+ // Keep the lock out of callbacks (they can schedule work themselves).
+ // The lock is local to this translation unit to preserve CommandProcessor's ABI.
+ std::mutex pending_fns_mutex;
++
++#ifdef __SWITCH__
++// Do not report unread PM4 commands as consumed after a parser failure.
++// The process must stop rather than allowing the guest to overwrite pending commands.
++[[noreturn]] void CosmicCommandBufferFailure(const char* kind, uint32_t address,
++                                             uint32_t offset, uint32_t end) {
++  char msg[192];
++  const int n = std::snprintf(msg, sizeof(msg),
++      "[cosmic-v045] PM4 failure: %s addr=%08x offset=%08x end=%08x\n",
++      kind, address, offset, end);
++  if (n > 0) (void)::write(2, msg, std::min<size_t>(static_cast<size_t>(n), sizeof(msg)-1));
++  std::abort();
++}
++#endif
+ 
+ // PM4 packets carry a payload count. Never let a fixed-field handler
+ // read through the next packet in a release build.
+@@ -422,6 +436,18 @@
+     return;
+   }
+ 
++#ifdef __SWITCH__
++  // Capture real guest target setup, including zero writes, without altering it.
++  if (index == XE_GPU_REG_RB_SURFACE_INFO || index == XE_GPU_REG_RB_COLOR_MASK ||
++      index == XE_GPU_REG_RB_DEPTHCONTROL || index == XE_GPU_REG_RB_COLOR_INFO ||
++      index == XE_GPU_REG_RB_MODECONTROL) {
++    static std::atomic<uint32_t> target_writes{0};
++    if (target_writes.fetch_add(1, std::memory_order_relaxed) < 80) {
++      REXGPU_WARN("Cosmic v045 target write: reg={:04X} old={:08X} new={:08X}",
++                  index, regs.values[index], value);
++    }
++  }
++#endif
+   // Volatile for the WAIT_REG_MEM loop.
+   const_cast<volatile uint32_t&>(regs.values[index]) = value;
+   if (!regs.GetRegisterInfo(index)) {
+@@ -726,11 +752,18 @@
+   uint32_t publicado = read_index;
+ 
+   do {
++#ifdef __SWITCH__
++    const uint32_t packet_offset = reader.read_offset();
++#endif
+     if (!ExecutePacket(&reader)) {
+-      // This probably should be fatal - but we're going to continue anyways.
++#ifdef __SWITCH__
++      CosmicCommandBufferFailure("primary", primary_buffer_ptr_, packet_offset,
++                                 write_index * sizeof(uint32_t));
++#else
+       REXGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
+       assert_always();
+       break;
++#endif
+     }
+ 
+     if (read_ptr_writeback_ptr_) {
+@@ -758,11 +791,17 @@
+   memory::RingBuffer reader(memory_->TranslatePhysical(ptr), count * sizeof(uint32_t));
+   reader.set_write_offset(count * sizeof(uint32_t));
+   do {
++#ifdef __SWITCH__
++    const uint32_t packet_offset = reader.read_offset();
++#endif
+     if (!ExecutePacket(&reader)) {
+-      // Return up a level if we encounter a bad packet.
++#ifdef __SWITCH__
++      CosmicCommandBufferFailure("indirect", ptr, packet_offset, count * sizeof(uint32_t));
++#else
+       REXGPU_ERROR("**** INDIRECT RINGBUFFER: Failed to execute packet.");
+       assert_always();
+       break;
++#endif
+     }
+   } while (reader.read_count());
+ }
+@@ -773,10 +812,17 @@
+   memory::RingBuffer reader(memory_->TranslatePhysical(ptr), count * sizeof(uint32_t));
+   reader.set_write_offset(count * sizeof(uint32_t));
+   do {
++#ifdef __SWITCH__
++    const uint32_t packet_offset = reader.read_offset();
++#endif
+     if (!ExecutePacket(&reader)) {
++#ifdef __SWITCH__
++      CosmicCommandBufferFailure("direct", ptr, packet_offset, count * sizeof(uint32_t));
++#else
+       REXGPU_ERROR("**** ExecutePacket: Failed to execute packet.");
+       assert_always();
+       break;
++#endif
+     }
+   } while (reader.read_count());
+ }
