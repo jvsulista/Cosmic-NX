@@ -1,0 +1,7 @@
+# V0.49 — GPU pause handshake candidate
+
+V0.47 and V0.48 host, runtime and renderer CI passed. Latest console evidence remains the V0.45 logs; no observed PM4 rejection or timeout. No evidence that the following path was invoked at the freeze.
+
+Original CommandProcessor::Pause sets paused_, enqueues a callback that signals a fence and only then calls native Suspend. A Resume in that gap can be lost; Shutdown can also wait on a suspended worker. Switch-only candidate replaces the sequence with generation-specific shared pause requests, a predicate-based condition variable and atomic acknowledged pause state. Resume cancels the current generation and Shutdown releases pending/acknowledged pauses before joining. Non-Switch logic unchanged. Existing object lifetime and Initialize/Shutdown serialization requirements remain. This changes CommandProcessor layout: rebuild all SDK and renderer consumers together, do not mix old archives or old C++ callers that depend on its layout.
+
+Verified git apply --check and apply against pinned local SDK source. Host harness extracts actual changed methods and fields with mocked worker queue, event and native join. GCC C++23 + UBSan passed seven scenarios (normal handshake, early resume, cancellation across generations, duplicate pause, shutdown queued, shutdown acknowledged, 100 repeated cycles). These are host regression tests, not a Switch runtime reproduction. CI configured to apply the cumulative patch and run the test; ARM64 results pending. No new NRO, no hardware claim. Do not ask for repeated forced resets.

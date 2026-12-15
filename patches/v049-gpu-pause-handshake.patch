@@ -1,0 +1,107 @@
+--- a/include/rex/graphics/command_processor.h
++++ b/include/rex/graphics/command_processor.h
+@@ -13,6 +13,7 @@
+ 
+ #include <atomic>
+ #include <cstring>
++#include <condition_variable>
+ #include <functional>
+ #include <memory>
+ #include <mutex>
+@@ -266,7 +267,16 @@
+   Shader* active_vertex_shader_ = nullptr;
+   Shader* active_pixel_shader_ = nullptr;
+ 
++#if REX_PLATFORM_SWITCH
++  // Pause acknowledgement and cancellation must not depend on native suspension.
++  struct PauseRequest { bool acknowledged = false; };
++  std::mutex pause_mutex_;
++  std::condition_variable pause_cv_;
++  std::shared_ptr<PauseRequest> pause_request_;
++  std::atomic<bool> paused_{false};
++#else
+   bool paused_ = false;
++#endif
+ 
+   // By default (such as for tools), post-processing is disabled.
+   // "Desired" is for the external thread managing the post-processing effect.
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -148,7 +148,17 @@
+ }
+ 
+ void CommandProcessor::Shutdown() {
++#if REX_PLATFORM_SWITCH
++  {
++    std::lock_guard<std::mutex> lock(pause_mutex_);
++    worker_running_ = false;
++    pause_request_.reset();
++    paused_ = false;
++  }
++  pause_cv_.notify_all();
++#else
+   worker_running_ = false;
++#endif
+   write_ptr_index_event_->Set();
+   worker_thread_->Wait(0, 0, 0, nullptr);
+   worker_thread_.reset();
+@@ -268,6 +278,33 @@
+ }
+ 
+ void CommandProcessor::Pause() {
++#if REX_PLATFORM_SWITCH
++  // A command worker cannot synchronously wait for its own queued pause.
++  std::unique_lock<std::mutex> lock(pause_mutex_);
++  if (!worker_running_) return;
++  if (system::XThread::IsInThread(worker_thread_.get())) {
++    REXGPU_ERROR("Command processor cannot pause itself synchronously");
++    return;
++  }
++  if (!pause_request_) {
++    pause_request_ = std::make_shared<PauseRequest>();
++    auto request = pause_request_;
++    CallInThread([this, request]() {
++      std::unique_lock<std::mutex> lock(pause_mutex_);
++      if (pause_request_ != request || !worker_running_) return;
++      paused_ = true;
++      request->acknowledged = true;
++      pause_cv_.notify_all();
++      // A resume may arrive before this wait begins. The predicate preserves
++      // that notification; a cancelled request never pauses a later generation.
++      pause_cv_.wait(lock, [&] { return pause_request_ != request || !worker_running_; });
++    });
++  }
++  auto request = pause_request_;
++  pause_cv_.wait(lock, [&] {
++    return request->acknowledged || pause_request_ != request || !worker_running_;
++  });
++#else
+   if (paused_) {
+     return;
+   }
+@@ -280,15 +317,25 @@
+   });
+ 
+   fence.Wait();
++#endif
+ }
+ 
+ void CommandProcessor::Resume() {
++#if REX_PLATFORM_SWITCH
++  {
++    std::lock_guard<std::mutex> lock(pause_mutex_);
++    pause_request_.reset();
++    paused_ = false;
++  }
++  pause_cv_.notify_all();
++#else
+   if (!paused_) {
+     return;
+   }
+   paused_ = false;
+ 
+   worker_thread_->thread()->Resume();
++#endif
+ }
+ 
+ bool CommandProcessor::Save(::rex::stream::ByteStream* stream) {
