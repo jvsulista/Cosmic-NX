@@ -17,6 +17,8 @@ on:
       - 'patches/v047-suspend-transaction.patch'
       - 'patches/v048-worker-fairness.patch'
       - 'patches/v049-gpu-pause-handshake.patch'
+      - 'patches/v050-tls-slot-bounds.patch'
+      - 'tools/test_tls_slot_bounds.py'
       - 'tools/test_gpu_pause_handshake.py'
       - 'tools/test_worker_fairness.py'
       - 'tools/test_suspend_transaction.py'
@@ -66,6 +68,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v048-worker-fairness.patch"
           git -C sdk apply --check "$PWD/patches/v049-gpu-pause-handshake.patch"
           git -C sdk apply "$PWD/patches/v049-gpu-pause-handshake.patch"
+          git -C sdk apply --check "$PWD/patches/v050-tls-slot-bounds.patch"
+          git -C sdk apply "$PWD/patches/v050-tls-slot-bounds.patch"
           git -C sdk rev-parse HEAD > sdk-revision.txt
           find sdk -iname '*switch*devkit*a64*.cmake'
       - name: Test immediate shader ring packets on host
@@ -80,6 +84,8 @@ jobs:
         run: python3 tools/test_worker_fairness.py --sdk sdk
       - name: Test GPU pause handshake
         run: python3 tools/test_gpu_pause_handshake.py --sdk sdk
+      - name: Test guest TLS slot bounds
+        run: python3 tools/test_tls_slot_bounds.py --sdk sdk
       - name: Verify ARM64 compiler
         run: |
           printf '#include <switch.h>\n#include <expected>\nint probe(){std::expected<int,int> x=42;return *x;}\n' > /tmp/cosmic-arm64.cpp

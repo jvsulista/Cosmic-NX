@@ -1,0 +1,53 @@
+--- a/src/system/xthread.cpp
++++ b/src/system/xthread.cpp
+@@ -950,22 +950,45 @@
+   }
+ }
+ 
++namespace {
++// TLS slots begin after the static TLS data, not at the allocation base.
++// Validate in 64-bit arithmetic before translating any guest address.
++bool ResolveDynamicTlsSlot(uint32_t base, uint32_t dynamic, uint32_t total,
++                           uint32_t slot, uint32_t* address) {
++  if (dynamic < base || uint64_t(dynamic) - base > total) {
++    return false;
++  }
++  const uint64_t remaining = uint64_t(total) - (uint64_t(dynamic) - base);
++  const uint64_t offset = uint64_t(slot) * sizeof(uint32_t);
++  if (offset + sizeof(uint32_t) > remaining ||
++      uint64_t(dynamic) + offset + sizeof(uint32_t) > (uint64_t(1) << 32)) {
++    return false;
++  }
++  *address = static_cast<uint32_t>(uint64_t(dynamic) + offset);
++  return true;
++}
++}  // namespace
++
+ bool XThread::GetTLSValue(uint32_t slot, uint32_t* value_out) {
+-  if (slot * 4 > tls_total_size_) {
++  uint32_t address;
++  if (!ResolveDynamicTlsSlot(tls_static_address_, tls_dynamic_address_,
++                             tls_total_size_, slot, &address)) {
+     return false;
+   }
+ 
+-  auto mem = memory()->TranslateVirtual(tls_dynamic_address_ + slot * 4);
++  auto mem = memory()->TranslateVirtual(address);
+   *value_out = memory::load_and_swap<uint32_t>(mem);
+   return true;
+ }
+ 
+ bool XThread::SetTLSValue(uint32_t slot, uint32_t value) {
+-  if (slot * 4 >= tls_total_size_) {
++  uint32_t address;
++  if (!ResolveDynamicTlsSlot(tls_static_address_, tls_dynamic_address_,
++                             tls_total_size_, slot, &address)) {
+     return false;
+   }
+ 
+-  auto mem = memory()->TranslateVirtual(tls_dynamic_address_ + slot * 4);
++  auto mem = memory()->TranslateVirtual(address);
+   memory::store_and_swap<uint32_t>(mem, value);
+   return true;
+ }
+ 

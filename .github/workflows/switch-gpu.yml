@@ -17,6 +17,8 @@ on:
       - 'patches/v047-suspend-transaction.patch'
       - 'patches/v048-worker-fairness.patch'
       - 'patches/v049-gpu-pause-handshake.patch'
+      - 'patches/v050-tls-slot-bounds.patch'
+      - 'tools/test_tls_slot_bounds.py'
       - 'tools/test_gpu_pause_handshake.py'
       - 'tools/test_worker_fairness.py'
       - 'tools/test_suspend_transaction.py'
@@ -67,6 +69,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v048-worker-fairness.patch"
           git -C sdk apply --check "$PWD/patches/v049-gpu-pause-handshake.patch"
           git -C sdk apply "$PWD/patches/v049-gpu-pause-handshake.patch"
+          git -C sdk apply --check "$PWD/patches/v050-tls-slot-bounds.patch"
+          git -C sdk apply "$PWD/patches/v050-tls-slot-bounds.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator
