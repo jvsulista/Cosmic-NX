@@ -26,7 +26,7 @@ REXCVAR_DEFINE_INT32(cosmic_capture_frame, 0, "Cosmic",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(cosmic_boot_gpu_trace, false, "Cosmic",
-                   "Trace only the first eight draw/copy/swap operations without thread sampling")
+                   "Trace the first sixteen draw states and eight copy/swap operations without thread sampling")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace cosmic {
@@ -84,9 +84,15 @@ class Processor final : public g::CommandProcessor {
     // Conservative generation counts: recompute rather than reuse stale state.
     draw.generacion_constantes_vs = draw.generacion_constantes_ps =
         draw.generacion_fetch = draw.generacion_encuadre = ++draw_generation_;
-    const bool trace = REXCVAR_GET(cosmic_boot_gpu_trace) && traced_draws_ < 8;
+    const bool trace = REXCVAR_GET(cosmic_boot_gpu_trace) && traced_draws_ < 16;
     const auto sequence = trace ? ++traced_draws_ : 0;
-    if (trace) REXLOG_WARN("Cosmic boot GPU: draw {} enter", sequence);
+    if (trace) {
+      const auto* regs = register_file_->values;
+      REXLOG_WARN("Cosmic v044 target: draw={} mode={:08X} surface={:08X} mask={:08X} depth={:08X} color0={:08X} ps_outputs={:02X} ps_present={}",
+                  sequence, regs[g::XE_GPU_REG_RB_MODECONTROL], regs[g::XE_GPU_REG_RB_SURFACE_INFO],
+                  regs[g::XE_GPU_REG_RB_COLOR_MASK], regs[g::XE_GPU_REG_RB_DEPTHCONTROL],
+                  regs[g::XE_GPU_REG_RB_COLOR_INFO], pe ? pe->salidas : 0u, pe != nullptr);
+    }
     const bool ok = renderer_->Dibujar(draw);
     if (trace) REXLOG_WARN("Cosmic boot GPU: draw {} return={}", sequence, ok);
     return ok;

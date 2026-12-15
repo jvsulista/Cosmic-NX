@@ -1,0 +1,14 @@
+--- a/src/ui/switch_saltynx.cpp
++++ b/src/ui/switch_saltynx.cpp
+@@ -120,8 +120,9 @@
+ std::atomic<BloqueReverseNx*> g_reverse{nullptr};
+ std::atomic<bool> g_reverse_en_base{false};
+ std::atomic<bool> g_reverse_activo{false};
+-/* Turned on by the game (cvar nfsmw_switch_saltynx). On by default. */
+-std::atomic<int> g_habilitado{1};
++/* Cosmic-NX: keep optional overlay IPC and service-limit changes off by default.
++ * The game can explicitly opt in via RexSwitchSaltyNxHabilitar if needed later. */
++std::atomic<int> g_habilitado{0};
+ /*
+  * Connection attempts left. The sysmodule may take longer than us to start, so if it is not there at
+  * first, it is retried once per second during the first minute.

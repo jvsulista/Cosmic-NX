@@ -1,0 +1,70 @@
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -86,6 +86,11 @@
+ 
+ namespace {
+ 
++// The GPU worker and the host/UI threads share pending_fns_.
++// Keep the lock out of callbacks (they can schedule work themselves).
++// The lock is local to this translation unit to preserve CommandProcessor's ABI.
++std::mutex pending_fns_mutex;
++
+ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
+   if (value == "fast") {
+     return ReadbackResolveMode::kFast;
+@@ -158,10 +163,17 @@
+                                                uint32_t title_id, bool blocking) {}
+ 
+ void CommandProcessor::CallInThread(std::function<void()> fn) {
+-  if (pending_fns_.empty() && system::XThread::IsInThread(worker_thread_.get())) {
++  bool run_inline;
++  {
++    std::lock_guard<std::mutex> lock(pending_fns_mutex);
++    run_inline = pending_fns_.empty() && system::XThread::IsInThread(worker_thread_.get());
++    if (!run_inline) {
++      pending_fns_.push(std::move(fn));
++    }
++  }
++  if (run_inline) {
+     fn();
+   } else {
+-    pending_fns_.push(std::move(fn));
+ #if REX_PLATFORM_SWITCH
+     // Also wake up for internal work, even if the ring does not change.
+     write_ptr_index_event_->Set();
+@@ -207,10 +219,19 @@
+     return;
+   }
+ 
++  auto has_pending = [this]() {
++    std::lock_guard<std::mutex> lock(pending_fns_mutex);
++    return !pending_fns_.empty();
++  };
+   while (worker_running_) {
+-    while (!pending_fns_.empty()) {
+-      auto fn = std::move(pending_fns_.front());
+-      pending_fns_.pop();
++    for (;;) {
++      std::function<void()> fn;
++      {
++        std::lock_guard<std::mutex> lock(pending_fns_mutex);
++        if (pending_fns_.empty()) break;
++        fn = std::move(pending_fns_.front());
++        pending_fns_.pop();
++      }
+       fn();
+     }
+ 
+@@ -241,10 +262,10 @@
+         loop_count++;
+ #endif
+         write_ptr_index = write_ptr_index_.load();
+-      } while (worker_running_ && pending_fns_.empty() &&
++      } while (worker_running_ && !has_pending() &&
+                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
+       ReturnFromWait();
+-      if (!worker_running_ || !pending_fns_.empty()) {
++      if (!worker_running_ || has_pending()) {
+         continue;
+       }
+     }
