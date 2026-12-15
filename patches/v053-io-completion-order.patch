@@ -1,0 +1,135 @@
+--- a/include/rex/system/xfile.h
++++ b/include/rex/system/xfile.h
+@@ -95,4 +95,8 @@
+ 
+   X_STATUS ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
+-                       uint32_t* out_bytes_read, uint32_t apc_context);
++                       uint32_t* out_bytes_read, uint32_t apc_context,
++                       bool notify_completion = true);
++
++  // Publish only after the caller has written the guest IO status block.
++  void CompleteRead(X_STATUS result, uint32_t bytes_read, uint32_t apc_context);
+ 
+--- a/src/system/xfile.cpp
++++ b/src/system/xfile.cpp
+@@ -184,12 +184,5 @@
+ 
+   if (notify_completion) {
+-    XIOCompletion::IONotification notify;
+-    notify.apc_context = apc_context;
+-    notify.num_bytes = uint32_t(bytes_read);
+-    notify.status = result;
+-
+-    NotifyIOCompletionPorts(notify);
+-
+-    async_event_->Set();
++    CompleteRead(result, uint32_t(bytes_read), apc_context);
+   }
+ 
+@@ -198,4 +191,5 @@
+ 
+ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
+-                            uint32_t* out_bytes_read, uint32_t apc_context) {
++                            uint32_t* out_bytes_read, uint32_t apc_context,
++                            bool notify_completion) {
+   std::lock_guard<std::mutex> lock(file_lock_);
+@@ -246,13 +240,17 @@
+ 
++  if (notify_completion) {
++    CompleteRead(result, read_total, apc_context);
++  }
++
++  return result;
++}
++
++void XFile::CompleteRead(X_STATUS result, uint32_t bytes_read, uint32_t apc_context) {
+   XIOCompletion::IONotification notify;
+   notify.apc_context = apc_context;
+-  notify.num_bytes = uint32_t(read_total);
++  notify.num_bytes = bytes_read;
+   notify.status = result;
+-
+   NotifyIOCompletionPorts(notify);
+-
+   async_event_->Set();
+-
+-  return result;
+ }
+ 
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -606,6 +606,8 @@
+   }
+ 
+   bool signal_event = false;
++  uint32_t bytes_read = 0;
++  X_STATUS completion_result = X_STATUS_SUCCESS;
+   auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
+   if (event_handle && !ev) {
+     result = X_STATUS_INVALID_HANDLE;
+@@ -644,14 +646,14 @@
+      */
+     if (true || file->is_synchronous()) {
+       // Synchronous.
+-      uint32_t bytes_read = 0;
+       // Where the read starts. If no offset is given, the game reads from the file position.
+       const uint64_t desplazamiento =
+           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : file->position();
+       const uint64_t io_inicio_us = AhoraUs();
+       result = file->Read(buffer.guest_address(), buffer_length,
+                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
+-                          &bytes_read, apc_context.guest_address());
++                          &bytes_read, apc_context.guest_address(), false);
++      completion_result = result;
+       const uint64_t io_fin_us = AhoraUs();
+       AnotarLectura(io_fin_us - io_inicio_us, bytes_read, file->path(), desplazamiento);
+       QuizaResumenIo(io_fin_us);
+@@ -714,6 +716,11 @@
+     io_status_block->information = 0;
+   }
+ 
++  // File-event and completion-port consumers must see the final IOSB first.
++  if (signal_event) {
++    file->CompleteRead(completion_result, bytes_read, apc_context.guest_address());
++  }
++
+   if (ev && signal_event) {
+     ev->Set(0, false);
+   }
+@@ -741,6 +748,8 @@
+   X_STATUS result = X_STATUS_SUCCESS;
+ 
+   bool signal_event = false;
++  uint32_t bytes_read = 0;
++  X_STATUS completion_result = X_STATUS_SUCCESS;
+   auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
+   if (event_handle && !ev) {
+     result = X_STATUS_INVALID_HANDLE;
+@@ -754,13 +763,13 @@
+   if (XSUCCEEDED(result)) {
+     if (true || file->is_synchronous()) {
+       // Synchronous.
+-      uint32_t bytes_read = 0;
+       const uint64_t desplazamiento =
+           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : file->position();
+       const uint64_t io_inicio_us = AhoraUs();
+       result = file->ReadScatter(segment_array.guest_address(), length,
+                                  byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
+-                                 &bytes_read, apc_context.guest_address());
++                                 &bytes_read, apc_context.guest_address(), false);
++      completion_result = result;
+       const uint64_t io_fin_us = AhoraUs();
+       // In the [io] summaries with the plain reads, and named once on stderr: whether a game streams this way at all.
+       AnotarLectura(io_fin_us - io_inicio_us, bytes_read, file->path(), desplazamiento);
+@@ -825,6 +834,11 @@
+     io_status_block->information = 0;
+   }
+ 
++  // File-event and completion-port consumers must see the final IOSB first.
++  if (signal_event) {
++    file->CompleteRead(completion_result, bytes_read, apc_context.guest_address());
++  }
++
+   if (ev && signal_event) {
+     ev->Set(0, false);
+   }

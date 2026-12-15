@@ -20,6 +20,7 @@ on:
       - 'patches/v050-tls-slot-bounds.patch'
       - 'patches/v051-file-read-offset.patch'
       - 'patches/v052-buffered-boot-trace.patch'
+      - 'patches/v053-io-completion-order.patch'
       - 'tools/test_boot_trace_buffer.py'
       - 'tools/test_file_read_offset.py'
       - 'tools/test_tls_slot_bounds.py'
@@ -78,6 +79,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v051-file-read-offset.patch"
           git -C sdk apply --check "$PWD/patches/v052-buffered-boot-trace.patch"
           git -C sdk apply "$PWD/patches/v052-buffered-boot-trace.patch"
+          git -C sdk apply --check "$PWD/patches/v053-io-completion-order.patch"
+          git -C sdk apply "$PWD/patches/v053-io-completion-order.patch"
           git -C sdk rev-parse HEAD > sdk-revision.txt
           find sdk -iname '*switch*devkit*a64*.cmake'
       - name: Test immediate shader ring packets on host

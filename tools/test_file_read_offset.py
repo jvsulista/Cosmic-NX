@@ -4,7 +4,14 @@ import argparse,pathlib,subprocess,tempfile
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--sdk",required=True,type=pathlib.Path)
-    s=(p.parse_args().sdk/"src/system/xfile.cpp").read_text()
+    sdk=p.parse_args().sdk
+    s=(sdk/"src/system/xfile.cpp").read_text()
+    shim=(sdk/"src/kernel/xboxkrnl/xboxkrnl_io.cpp").read_text()
+    for name, next_name in [("NtReadFile_entry", "NtReadFileScatter_entry"), ("NtReadFileScatter_entry", "NtWriteFile_entry")]:
+        section=shim[shim.index("u32 "+name+"("):shim.index("u32 "+next_name+"(")]
+        assert section.count("file->CompleteRead(")==1
+        assert "apc_context.guest_address(), false)" in section
+        assert section.rindex("io_status_block->information =") < section.index("file->CompleteRead(") < section.index("ev->Set(0, false)")
     methods=s[s.index("X_STATUS XFile::ReadInternal("):s.index("X_STATUS XFile::Write(")]
     code=r'''
 #include <cassert>
@@ -56,9 +63,11 @@ struct Event{int n=0;void Set(){++n;}};
 struct XFile{
 std::mutex file_lock_; uint64_t position_=0;Mem m;File f;File* file_=&f;Event e;Event* async_event_=&e;
 Mem* memory(){return &m;}
-void NotifyIOCompletionPorts(XIOCompletion::IONotification&){}
+int notifications=0; XIOCompletion::IONotification last{};
+void NotifyIOCompletionPorts(XIOCompletion::IONotification& n){++notifications;last=n;}
 X_STATUS ReadInternal(uint32_t,uint32_t,uint64_t,uint32_t*,uint32_t,bool);
-X_STATUS ReadScatter(uint32_t,uint32_t,uint64_t,uint32_t*,uint32_t);
+X_STATUS ReadScatter(uint32_t,uint32_t,uint64_t,uint32_t*,uint32_t,bool=true);
+void CompleteRead(X_STATUS,uint32_t,uint32_t);
 void segments(){uint32_t a=__builtin_bswap32(4096u),b=__builtin_bswap32(8192u);memcpy(m.data.data(),&a,4);memcpy(m.data.data()+4,&b,4);}
 };
 ''' + methods + r'''
@@ -77,7 +86,10 @@ for(uint64_t offset:{uint64_t(0),uint64_t(-1),uint64_t(-2),uint64_t(100)}){
 }
 {XFile x;x.position_=100;x.f.size=1100;x.segments();assert(x.ReadScatter(0,5000,uint64_t(-1),&n,0)==0);assert(n==1000&&x.position_==1100&&x.f.offsets.size()==1);++tests;}
 {XFile x;x.position_=100;x.f.size=100;x.segments();assert(x.ReadScatter(0,5000,uint64_t(-1),&n,0)==0);assert(n==0&&x.position_==100&&x.f.offsets.size()==1);++tests;}
-std::cout<<tests<<" file offset/scatter cases passed\n";
+{XFile x;assert(x.ReadInternal(4096,20,0,&n,123,false)==0);assert(x.e.n==0&&x.notifications==0);x.CompleteRead(0,n,123);assert(x.e.n==1&&x.notifications==1&&x.last.num_bytes==20&&x.last.apc_context==123);++tests;}
+{XFile x;x.segments();assert(x.ReadScatter(0,5000,0,&n,321,false)==0);assert(x.e.n==0&&x.notifications==0);x.CompleteRead(0,n,321);assert(x.e.n==1&&x.notifications==1&&x.last.num_bytes==5000&&x.last.apc_context==321);++tests;}
+{XFile x;x.f.fail=true;assert(x.ReadInternal(4096,20,0,&n,7,false)==-2);assert(x.e.n==0&&x.notifications==0);x.CompleteRead(-2,n,7);assert(x.e.n==1&&x.notifications==1&&x.last.status==-2&&x.last.num_bytes==0);++tests;}
+std::cout<<tests<<" file offset/scatter/completion cases passed\n";
 }
 '''
     with tempfile.TemporaryDirectory() as tmp:

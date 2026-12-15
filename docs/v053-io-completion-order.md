@@ -1,0 +1,7 @@
+# V0.53 — read completion publication order candidate
+
+Actual V0.51 boot log terminates after sixteen successful-return draws and opening 80000009_vs.vsc. These are not proof of successful rendered gameplay or a specific freeze cause. V0.52 already isolates raw GPU tracing from queue locks; its ARM64 CI was still running at the time of this audit.
+
+The pinned SDK's NtReadFile and NtReadFileScatter shims call XFile methods that signal the file event and IO completion port before the shim writes the guest IOSB. A concurrent waiter may observe stale status/information. This is a concrete ordering defect, not observed proof it caused the hard freeze. Defer the file/IOCP notification until after the final IOSB writes. Preserve immediate read execution, actual completion status and byte count, existing APC behavior, and external event order. Preserve default notification behavior for other XFile callers. No guest assets or rendering commands removed. No claim of real asynchronous I/O.
+
+New tests cover deferred normal/scatter/failure completion and inspect shim publication order. This is not a hardware or concurrent scheduler test. Patch constructed against the pinned source with V0.51 changes applied in memory; git apply and ARM64 compilation must pass in CI before packaging. The ReadScatter signature changes; rebuild all SDK consumers, do not mix archives. No NRO packaged. No new console test requested. Avoid repeated forced shutdowns.
