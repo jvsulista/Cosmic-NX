@@ -13,6 +13,7 @@ on:
       - 'patches/v044-saltynx-optin.patch'
       - 'patches/v045-pm4-payload-guard.patch'
       - 'patches/v045-pm4-fail-closed.patch'
+      - 'patches/v046-interrupt-progress.patch'
       - 'tools/test_pm4_fail_closed.py'
       - 'tools/test_pm4_payload_guard.py'
       - 'tools/test_immediate_shader_ring.py'
@@ -52,6 +53,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v045-pm4-payload-guard.patch"
           git -C sdk apply --check "$PWD/patches/v045-pm4-fail-closed.patch"
           git -C sdk apply "$PWD/patches/v045-pm4-fail-closed.patch"
+          git -C sdk apply --check "$PWD/patches/v046-interrupt-progress.patch"
+          git -C sdk apply "$PWD/patches/v046-interrupt-progress.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator

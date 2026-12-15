@@ -1,0 +1,159 @@
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -40,6 +40,10 @@
+                     "runtime spikes and freezes when playing the game not for the first time.");
+ 
+ namespace {
++
++// Publish callback and its user data together, without changing the class ABI.
++// Never hold this lock while running guest code.
++std::mutex cosmic_interrupt_registration_mutex;
+ 
+ rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
+     const std::string& effect_name) {
+@@ -162,9 +166,15 @@
+           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
+           uint64_t interval_ticks =
+               REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
+-          while (current_time - last_frame_time >= interval_ticks) {
++          // Bound catch-up work so a backlog cannot monopolize the high-priority
++          // worker. Preserve pending ticks; the next iteration catches up.
++          unsigned dispatched = 0;
++          while (vsync_worker_running_.load(std::memory_order_relaxed) &&
++                 current_time - last_frame_time >= interval_ticks &&
++                 dispatched < 4) {
+             MarkVblank();
+             last_frame_time += interval_ticks;
++            ++dispatched;
+           }
+           rex::thread::Sleep(std::chrono::milliseconds(1));
+         }
+@@ -289,13 +299,22 @@
+ }
+ 
+ void GraphicsSystem::SetInterruptCallback(uint32_t callback, uint32_t user_data) {
+-  interrupt_callback_ = callback;
+-  interrupt_callback_data_ = user_data;
++  {
++    std::lock_guard<std::mutex> lock(cosmic_interrupt_registration_mutex);
++    interrupt_callback_ = callback;
++    interrupt_callback_data_ = user_data;
++  }
+   REXGPU_INFO("SetInterruptCallback({:08X}, {:08X})", callback, user_data);
+ }
+ 
+ void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
+-  if (!interrupt_callback_) {
++  uint32_t callback, user_data;
++  {
++    std::lock_guard<std::mutex> lock(cosmic_interrupt_registration_mutex);
++    callback = interrupt_callback_;
++    user_data = interrupt_callback_data_;
++  }
++  if (!callback) {
+     return;
+   }
+ 
+@@ -311,8 +330,8 @@
+   // REXGPU_INFO("Dispatching GPU interrupt at {:08X} w/ mode {} on cpu {}",
+   //          interrupt_callback_, source, cpu);
+ 
+-  uint64_t args[] = {source, interrupt_callback_data_};
+-  function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
++  uint64_t args[] = {source, user_data};
++  function_dispatcher_->ExecuteInterrupt(thread->thread_state(), callback, args,
+                                          rex::countof(args));
+ }
+ 
+@@ -375,14 +394,20 @@
+ }
+ 
+ bool GraphicsSystem::Save(::rex::stream::ByteStream* stream) {
+-  stream->Write<uint32_t>(interrupt_callback_);
+-  stream->Write<uint32_t>(interrupt_callback_data_);
++  {
++    std::lock_guard<std::mutex> lock(cosmic_interrupt_registration_mutex);
++    stream->Write<uint32_t>(interrupt_callback_);
++    stream->Write<uint32_t>(interrupt_callback_data_);
++  }
+   return command_processor_->Save(stream);
+ }
+ 
+ bool GraphicsSystem::Restore(::rex::stream::ByteStream* stream) {
+-  interrupt_callback_ = stream->Read<uint32_t>();
+-  interrupt_callback_data_ = stream->Read<uint32_t>();
++  {
++    std::lock_guard<std::mutex> lock(cosmic_interrupt_registration_mutex);
++    interrupt_callback_ = stream->Read<uint32_t>();
++    interrupt_callback_data_ = stream->Read<uint32_t>();
++  }
+   return command_processor_->Restore(stream);
+ }
+ 
+--- a/src/system/function_dispatcher.cpp
++++ b/src/system/function_dispatcher.cpp
+@@ -167,13 +167,17 @@
+   uint32_t old_tls_ptr = memory::load_and_swap<uint32_t>(pcr_address);
+   memory::store_and_swap<uint32_t>(pcr_address, 0);
+ 
++  // Restore the guest TLS pointer even if the callback is not registered.
++  // Also restore on C++ unwinding.
++  struct RestoreGuestTls {
++    uint8_t* ptr;
++    uint32_t value;
++    ~RestoreGuestTls() { memory::store_and_swap<uint32_t>(ptr, value); }
++  } restore_tls{pcr_address, old_tls_ptr};
++
+   if (!Execute(thread_state, address)) {
+     return 0xDEADBABE;
+   }
+-
+-  // Restore TLS ptr.
+-  memory::store_and_swap<uint32_t>(pcr_address, old_tls_ptr);
+-
+   return ctx->r3.u64;
+ }
+ 
+--- a/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+@@ -15,6 +15,11 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#ifdef __SWITCH__
++#include <cstdio>
++#include <cstdlib>
++#include <unistd.h>
++#endif
+ #include <memory>
+ #include <vector>
+ 
+@@ -969,10 +974,28 @@
+   uint32_t old_irql = change_irql ? xeKfRaiseIrql(ctx, IRQL_DISPATCH) : 0;
+   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
+   const uint32_t self = rex::byte_swap(pcr_addr);
++#ifdef __SWITCH__
++  // At high Horizon priorities, sched_yield alone may not let a lower-priority
++  // owner run. A real timed sleep gives it a chance; never steal the lock.
++  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
++  while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
++    const uint32_t owner = __atomic_load_n(&lock->prcb_of_owner.value, __ATOMIC_RELAXED);
++    if (owner == self || std::chrono::steady_clock::now() >= deadline) {
++      char msg[192];
++      const int n = std::snprintf(msg, sizeof(msg),
++          "[cosmic-v046] guest spinlock stalled: owner=%08x self=%08x\n",
++          rex::byte_swap(owner), pcr_addr);
++      if (n > 0) (void)::write(2, msg, std::min<size_t>(static_cast<size_t>(n), sizeof(msg)-1));
++      std::abort();
++    }
++    rex::thread::Sleep(std::chrono::microseconds(100));
++  }
++#else
+   assert_true(lock->prcb_of_owner.value != self);  // self-deadlock detection
+   while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
+     rex::thread::MaybeYield();
+   }
++#endif
+   return old_irql;
+ }
+ 
