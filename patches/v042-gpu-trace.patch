@@ -1,0 +1,177 @@
+--- a/src/ui/deko3d/nucleo.cpp
++++ b/src/ui/deko3d/nucleo.cpp
+@@ -6,4 +6,5 @@
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstdarg>
+ #include <cstdio>
+@@ -30,4 +31,14 @@
+ // Fail closed rather than recycling resources that may still be in use by the GPU.
+ // This cannot protect against a driver call that never returns.
++// Bounded startup markers. Independent counters allow the first calls of each
++// queue operation to be observed even if earlier operations are frequent.
++#define COSMIC_QUEUE_TRACE_BEGIN() \
++  static std::atomic<unsigned> cosmic_count{0}; \
++  const bool cosmic_trace = cosmic_count.fetch_add(1, std::memory_order_relaxed) < 12
++#define COSMIC_QUEUE_TRACE(msg) do { if (cosmic_trace) { \
++  static constexpr char marker[] = "[cosmic-v042] " msg "\n"; \
++  (void)::write(2, marker, sizeof(marker)-1); \
++} } while (false)
++
+ constexpr int kMaxFenceWaitAttempts = 3;
+ void EsperarVallaLimitada(DkFence* valla) {
+@@ -185,25 +196,45 @@
+ 
+ void Dispositivo::Enviar(DkCmdList lista, const char* que) {
++  COSMIC_QUEUE_TRACE_BEGIN();
++  COSMIC_QUEUE_TRACE("Enviar enter");
+   std::lock_guard<std::mutex> cerrojo(candado_);
++  COSMIC_QUEUE_TRACE("submit-one lock acquired");
+   ComprobarCola(que);
++  COSMIC_QUEUE_TRACE("submit-one checked");
+   dkQueueSubmitCommands(cola_, lista);
++  COSMIC_QUEUE_TRACE("submit-one returned");
+   dkQueueFlush(cola_);
++  COSMIC_QUEUE_TRACE("submit-one flush returned");
+ }
+ 
+ void Dispositivo::Enviar(DkCmdList primera, DkCmdList segunda, const char* que) {
++  COSMIC_QUEUE_TRACE_BEGIN();
++  COSMIC_QUEUE_TRACE("Enviar enter");
+   std::lock_guard<std::mutex> cerrojo(candado_);
++  COSMIC_QUEUE_TRACE("submit-two lock acquired");
+   ComprobarCola(que);
++  COSMIC_QUEUE_TRACE("submit-two checked");
+   dkQueueSubmitCommands(cola_, primera);
++  COSMIC_QUEUE_TRACE("submit-two first returned");
+   dkQueueSubmitCommands(cola_, segunda);
++  COSMIC_QUEUE_TRACE("submit-two second returned");
+   dkQueueFlush(cola_);
++  COSMIC_QUEUE_TRACE("submit-two flush returned");
+ }
+ 
+ void Dispositivo::EsperarInactiva() {
++  COSMIC_QUEUE_TRACE_BEGIN();
++  COSMIC_QUEUE_TRACE("EsperarInactiva enter");
+   std::lock_guard<std::mutex> cerrojo(candado_);
++  COSMIC_QUEUE_TRACE("idle lock acquired");
+   ComprobarCola("esperar a la GPU");
++  COSMIC_QUEUE_TRACE("idle checked");
+   dkQueueWaitIdle(cola_);
++  COSMIC_QUEUE_TRACE("idle returned");
+ }
+ 
+ int Dispositivo::Adquirir(DkSwapchain cadena) {
++  COSMIC_QUEUE_TRACE_BEGIN();
++  COSMIC_QUEUE_TRACE("Adquirir enter");
+   // The acquire may wait for the window to give an image back: without the queue lock, so the ring thread can keep
+   // submitting; only the GPU wait for that image goes into the queue.
+@@ -211,14 +242,22 @@
+   DkFence valla;
+   dkSwapchainAcquireImage(cadena, &imagen, &valla);
++  COSMIC_QUEUE_TRACE("acquire returned");
+   std::lock_guard<std::mutex> cerrojo(candado_);
++  COSMIC_QUEUE_TRACE("acquire lock acquired");
+   ComprobarCola("esperar una imagen de la cadena");
+   dkQueueWaitFence(cola_, &valla);
++  COSMIC_QUEUE_TRACE("acquire wait fence queued");
+   return imagen;
+ }
+ 
+ void Dispositivo::Presentar(DkSwapchain cadena, int imagen) {
++  COSMIC_QUEUE_TRACE_BEGIN();
++  COSMIC_QUEUE_TRACE("Presentar enter");
+   std::lock_guard<std::mutex> cerrojo(candado_);
++  COSMIC_QUEUE_TRACE("present lock acquired");
+   ComprobarCola("presentar");
++  COSMIC_QUEUE_TRACE("present checked");
+   dkQueuePresentImage(cola_, cadena, imagen);
++  COSMIC_QUEUE_TRACE("present returned");
+ }
+ 
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -25,4 +25,6 @@
+ 
+ #include <algorithm>
++#include <atomic>
++#include <unistd.h>
+ #include <cmath>
+ #include <cstdio>
+@@ -1275,4 +1277,10 @@
+ 
+ bool RenderDk::Dibujar(const PeticionDibujo& p) {
++  static std::atomic<unsigned> cosmic_draw_count{0};
++  const bool cosmic_trace = cosmic_draw_count.fetch_add(1, std::memory_order_relaxed) < 16;
++  auto cosmic_mark = [cosmic_trace](const char* marker) {
++    if (cosmic_trace) (void)::write(2, marker, std::strlen(marker));
++  };
++  cosmic_mark("[cosmic-v042] draw entered\n");
+   const uint32_t* r = p.registros;
+   if (!r || !p.vs || (p.vs->spirv.empty() && p.vs->glsl.empty())) {
+@@ -1314,4 +1322,5 @@
+   const uint32_t cuenta = iniciador >> 16;
+   if (!cuenta) {
++    cosmic_mark("[cosmic-v042] draw skipped: zero count\n");
+     return true;
+   }
+@@ -1423,4 +1432,5 @@
+                           (control_profundidad & 0x1));
+       if (!deja_rastro && !exporta) {
++        cosmic_mark("[cosmic-v042] draw skipped: invisible state\n");
+         return true;
+       }
+@@ -1438,4 +1448,5 @@
+     } else if (REXCVAR_GET(nfsmw_sombras_sin_vegetacion) && REXCVAR_GET(nfsmw_nativo_ps_solo_alfa)) {
+       // Only the alpha test is left (vegetation in the shadow map): not drawn (nfsmw_sombras_sin_vegetacion).
++      cosmic_mark("[cosmic-v042] draw skipped: alpha-only shadow skip\n");
+       return true;
+     }
+@@ -1462,4 +1473,5 @@
+   const bool solo_exportar = exporta && (!hay_destino || !pitch);
+   if ((!hay_destino || !pitch) && !solo_exportar) {
++    cosmic_mark("[cosmic-v042] draw skipped: no render target\n");
+     return true;  // writes nothing visible
+   }
+@@ -1548,4 +1560,5 @@
+     }
+     if (vmin > vmax) {
++      cosmic_mark("[cosmic-v042] draw skipped: indices reset only\n");
+       return true;  // resets only
+     }
+@@ -1956,4 +1969,5 @@
+   }
+   if (vacio && !solo_exportar) {
++    cosmic_mark("[cosmic-v042] draw skipped: empty viewport/scissor\n");
+     return true;  // empty viewport or scissor
+   }
+@@ -2132,6 +2146,10 @@
+ 
+   // --- Shaders
++  cosmic_mark("[cosmic-v042] VS resolution enter\n");
+   const DkShader* vs = ShaderDe(*p.vs, especializacion, ps ? InfoDe(*ps).interpoladores : 0u);
++  cosmic_mark("[cosmic-v042] VS resolution returned\n");
++  cosmic_mark("[cosmic-v042] PS resolution enter\n");
+   const DkShader* fs = ps ? ShaderDe(*ps, especializacion, 0, variante_ps) : (fs_vacio_valido_ ? &fs_vacio_ : nullptr);
++  cosmic_mark("[cosmic-v042] PS resolution returned\n");
+   if (!vs || !fs) {
+     return Rechazar(60, "shader sin DKSH");
+@@ -2684,4 +2702,5 @@
+         dkCmdBufReportCounter(cmd, DkCounter_Timestamp, marca_vez);
+       }
++      cosmic_mark("[cosmic-v042] record draw command enter\n");
+       if (con_indices) {
+         dkCmdBufDrawIndexed(cmd, primitiva, n_indices, 1, 0, -int32_t(vmin), 0);
+@@ -2689,4 +2708,5 @@
+         dkCmdBufDraw(cmd, primitiva, cuenta, 1, 0, 0);
+       }
++      cosmic_mark("[cosmic-v042] record draw command returned\n");
+       if (marcar) {
+         dkCmdBufReportCounter(cmd, DkCounter_Timestamp, marca_vez + 16);
+@@ -2732,4 +2752,5 @@
+   cortar_etapa(5);
+   ns_grabando_ += deko::AhoraNs() - inicio_ns - (nucleo_.NsEsperandoValla() - espera_inicio_ns);
++  cosmic_mark("[cosmic-v042] draw recorded path completed\n");
+   return true;
+ }
