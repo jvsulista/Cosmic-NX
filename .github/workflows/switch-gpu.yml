@@ -18,6 +18,8 @@ on:
       - 'patches/v048-worker-fairness.patch'
       - 'patches/v049-gpu-pause-handshake.patch'
       - 'patches/v050-tls-slot-bounds.patch'
+      - 'patches/v051-file-read-offset.patch'
+      - 'tools/test_file_read_offset.py'
       - 'tools/test_tls_slot_bounds.py'
       - 'tools/test_gpu_pause_handshake.py'
       - 'tools/test_worker_fairness.py'
@@ -71,6 +73,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v049-gpu-pause-handshake.patch"
           git -C sdk apply --check "$PWD/patches/v050-tls-slot-bounds.patch"
           git -C sdk apply "$PWD/patches/v050-tls-slot-bounds.patch"
+          git -C sdk apply --check "$PWD/patches/v051-file-read-offset.patch"
+          git -C sdk apply "$PWD/patches/v051-file-read-offset.patch"
           python3 sdk/tools/switch_setup.py
           git -C sdk rev-parse HEAD > sdk-revision.txt
       - name: Checkout pinned Xenos GLSL translator

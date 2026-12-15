@@ -1,0 +1,37 @@
+--- a/src/system/xfile.cpp
++++ b/src/system/xfile.cpp
+@@ -112,8 +112,8 @@
+ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_length,
+                              uint64_t byte_offset, uint32_t* out_bytes_read, uint32_t apc_context,
+                              bool notify_completion) {
+-  if (byte_offset == uint64_t(-1)) {
+-    // Read from current position.
++  if (byte_offset == uint64_t(-1) || byte_offset == uint64_t(-2)) {
++    // Read from current position (-1: SDK sentinel, -2: FILE_USE_FILE_POINTER_POSITION).
+     byte_offset = position_;
+   }
+ 
+@@ -170,10 +170,8 @@
+                   buffer_length, true, true);
+             }
+ 
+-            if (byte_offset) {
+-              position_ = byte_offset;
+-            }
+-            position_ += bytes_read;
++            // An explicit offset of zero also repositions the file.
++            position_ = byte_offset + bytes_read;
+           }
+         }
+       }
+@@ -235,6 +233,10 @@
+     }
+ 
+     read_total += bytes_read;
++    // Stop at a short read; do not skip the unfilled tail of this segment.
++    if (bytes_read < read_length) {
++      break;
++    }
+     read_remain -= read_length;
+   }
+ 
