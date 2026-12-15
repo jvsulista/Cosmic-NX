@@ -1,0 +1,122 @@
+--- a/src/ui/deko3d/nucleo.cpp
++++ b/src/ui/deko3d/nucleo.cpp
+@@ -1,6 +1,7 @@
+ // rex::deko3d (from nfsmw-nx): the core. See rex/ui/deko3d/nucleo.h.
+ 
+ #include <rex/ui/deko3d/nucleo.h>
++#include <rex/ui/switch_boot_trace.h>
+ 
+ #include <switch.h>
+ 
+@@ -37,7 +38,7 @@
+   const bool cosmic_trace = cosmic_count.fetch_add(1, std::memory_order_relaxed) < 12
+ #define COSMIC_QUEUE_TRACE(msg) do { if (cosmic_trace) { \
+   static constexpr char marker[] = "[cosmic-v042] " msg "\n"; \
+-  (void)::write(2, marker, sizeof(marker)-1); \
++  (void)rex::ui::boot_trace::startup_trace.Record({marker, sizeof(marker)-1}); \
+ } } while (false)
+ 
+ constexpr int kMaxFenceWaitAttempts = 3;
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -13,6 +13,7 @@
+ // worker; anything else missing is compiled on the spot and added to the cache, which is saved on the SD card.
+ 
+ #include <rex/cvar.h>
++#include <rex/ui/switch_boot_trace.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/xenos.h>
+ #include <rex/logging.h>
+@@ -1279,7 +1280,7 @@
+   static std::atomic<unsigned> cosmic_draw_count{0};
+   const bool cosmic_trace = cosmic_draw_count.fetch_add(1, std::memory_order_relaxed) < 16;
+   auto cosmic_mark = [cosmic_trace](const char* marker) {
+-    if (cosmic_trace) (void)::write(2, marker, std::strlen(marker));
++    if (cosmic_trace) (void)rex::ui::boot_trace::startup_trace.Record(marker);
+   };
+   cosmic_mark("[cosmic-v042] draw entered\n");
+   const uint32_t* r = p.registros;
+--- a/src/ui/windowed_app_context_switch.cpp
++++ b/src/ui/windowed_app_context_switch.cpp
+@@ -10,6 +10,8 @@
+ 
+ #include <algorithm>
+ #include <cstdlib>
++#include <cstdio>
++#include <rex/ui/switch_boot_trace.h>
+ 
+ #include <rex/logging.h>
+ #include <rex/ui/window_switch.h>
+@@ -166,6 +168,13 @@
+ 
+ int SwitchWindowedAppContext::RunMainMessageLoop() {
+   while (!HasQuitFromUIThread()) {
++    // Drain startup diagnostics outside GPU queue locks, on the UI thread only.
++    char trace_batch[8192];
++    const size_t trace_size = boot_trace::startup_trace.Drain(trace_batch, sizeof(trace_batch));
++    if (trace_size) {
++      (void)std::fwrite(trace_batch, 1, trace_size, stderr);
++      (void)std::fflush(stderr);
++    }
+     s32 index = -1;
+     if (impl_->has_display_resolution_event) {
+       waitMulti(&index, kWaitTimeoutNs, waiterForUEvent(&impl_->wakeup),
+--- /dev/null
++++ b/include/rex/ui/switch_boot_trace.h
+@@ -0,0 +1,56 @@
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <string_view>
++
++namespace rex::ui::boot_trace {
++
++// Startup-only linear buffer. No allocation, file I/O or locks on producers.
++// Slots are never reused. Exactly one consumer may drain the buffer.
++class Buffer {
++ public:
++  static constexpr size_t kCapacity = 1024;
++  static constexpr size_t kMaxRecord = 128;
++
++  bool Record(std::string_view message) {
++    if (message.empty() || message.size() > kMaxRecord) return false;
++    uint32_t index = next_.load(std::memory_order_relaxed);
++    do {
++      if (index >= kCapacity) return false;
++    } while (!next_.compare_exchange_weak(index, index + 1, std::memory_order_relaxed));
++    auto& slot = slots_[index];
++    std::memcpy(slot.data.data(), message.data(), message.size());
++    slot.size.store(static_cast<uint32_t>(message.size()), std::memory_order_release);
++    return true;
++  }
++
++  size_t Drain(char* dest, size_t capacity) {
++    size_t written = 0;
++    while (cursor_ < kCapacity) {
++      const auto& slot = slots_[cursor_];
++      const auto size = slot.size.load(std::memory_order_acquire);
++      if (!size || size > capacity - written) break;
++      std::memcpy(dest + written, slot.data.data(), size);
++      written += size;
++      ++cursor_;
++    }
++    return written;
++  }
++
++ private:
++  struct Slot {
++    std::atomic<uint32_t> size{0};
++    std::array<char, kMaxRecord> data{};
++  };
++  std::array<Slot, kCapacity> slots_{};
++  std::atomic<uint32_t> next_{0};
++  size_t cursor_ = 0;  // single consumer only
++};
++
++inline Buffer startup_trace;
++
++}  // namespace rex::ui::boot_trace

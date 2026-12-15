@@ -19,6 +19,8 @@ on:
       - 'patches/v049-gpu-pause-handshake.patch'
       - 'patches/v050-tls-slot-bounds.patch'
       - 'patches/v051-file-read-offset.patch'
+      - 'patches/v052-buffered-boot-trace.patch'
+      - 'tools/test_boot_trace_buffer.py'
       - 'tools/test_file_read_offset.py'
       - 'tools/test_tls_slot_bounds.py'
       - 'tools/test_gpu_pause_handshake.py'
@@ -74,6 +76,8 @@ jobs:
           git -C sdk apply "$PWD/patches/v050-tls-slot-bounds.patch"
           git -C sdk apply --check "$PWD/patches/v051-file-read-offset.patch"
           git -C sdk apply "$PWD/patches/v051-file-read-offset.patch"
+          git -C sdk apply --check "$PWD/patches/v052-buffered-boot-trace.patch"
+          git -C sdk apply "$PWD/patches/v052-buffered-boot-trace.patch"
           git -C sdk rev-parse HEAD > sdk-revision.txt
           find sdk -iname '*switch*devkit*a64*.cmake'
       - name: Test immediate shader ring packets on host
@@ -92,6 +96,8 @@ jobs:
         run: python3 tools/test_tls_slot_bounds.py --sdk sdk
       - name: Test file read offset and scatter regression
         run: python3 tools/test_file_read_offset.py --sdk sdk
+      - name: Test buffered startup tracing
+        run: python3 tools/test_boot_trace_buffer.py --sdk sdk
       - name: Verify ARM64 compiler
         run: |
           printf '#include <switch.h>\n#include <expected>\nint probe(){std::expected<int,int> x=42;return *x;}\n' > /tmp/cosmic-arm64.cpp
