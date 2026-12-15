@@ -40,7 +40,7 @@
 -      }
 -      disp_->ComprobarCola("esperar la valla de una ranura");
 -      Registro("[dk] trabajo %llu: la GPU no ha terminado el de la ranura %u tras %d s",
--                static_cast<unsigned long long>(trabajo), ranura_, espera * 2);
+-               static_cast<unsigned long long>(trabajo), ranura_, espera * 2);
 -      VaciarRegistro();
 -    }
 +    EsperarVallaLimitada(&r.valla);
